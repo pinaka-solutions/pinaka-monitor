@@ -899,7 +899,7 @@ class AuthService {
 
   /**
    * SSO Login — called by SSOGate on the frontend.
-   * Receives an EmpCloud JWT, decodes it, auto-provisions the user/org in
+   * Receives an EmpCloud JWT, verifies its signature, auto-provisions the user/org in
    * emp-monitor's DB if they don't exist, then generates an emp-monitor token.
    */
   async ssoLogin(req, res, next) {
@@ -911,8 +911,21 @@ class AuthService {
         return res.status(400).json({ code: 400, error: 'Bad Request', message: 'SSO token is required', data: null });
       }
 
-      // 1. Decode the EmpCloud RS256 JWT
-      const decoded = jwt.decode(token);
+      // 1. Verify the core's RS256 signature; an unverified decode let anyone forge an admin login.
+      const ssoPublicKey = (process.env.EMPCLOUD_SSO_PUBLIC_KEY || '').replace(/\\n/g, '\n');
+      if (!ssoPublicKey) {
+        console.error('SSO rejected: EMPCLOUD_SSO_PUBLIC_KEY is not configured');
+        return res.status(503).json({ code: 503, error: 'Service Unavailable', message: 'SSO is not configured', data: null });
+      }
+      let decoded;
+      try {
+        decoded = jwt.verify(token, ssoPublicKey, {
+          algorithms: ['RS256'],
+          issuer: process.env.EMPCLOUD_SSO_ISSUER || undefined,
+        });
+      } catch (err) {
+        return res.status(401).json({ code: 401, error: 'Unauthorized', message: 'Invalid or expired SSO token', data: null });
+      }
       if (!decoded || !decoded.sub || !decoded.email) {
         return res.status(400).json({ code: 400, error: 'Bad Request', message: 'Invalid SSO token', data: null });
       }
